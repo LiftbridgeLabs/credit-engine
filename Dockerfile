@@ -22,7 +22,11 @@ ARG APP_VERSION=dev
 ENV APP_VERSION=${APP_VERSION}
 
 COPY backend/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# pip has done its job once the packages are in. The copy in the base image has a
+# known security problem and nothing uses it while running, so it goes.
+RUN pip install --no-cache-dir -r requirements.txt \
+    && python -m pip uninstall -y pip \
+    && rm -rf "$(python -c 'import ensurepip, os; print(os.path.dirname(ensurepip.__file__))')"
 
 COPY backend/app ./app
 COPY --from=frontend-build /frontend/dist ./static
