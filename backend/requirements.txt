@@ -1,6 +1,9 @@
 fastapi==0.141.1
 uvicorn[standard]==0.34.0
 celery==5.4.0
+# Celery's messaging library, held at the version line this Celery was built for:
+# with 5.7 the worker and the scheduler don't start.
+kombu==5.4.2
 redis==5.2.1
 sqlalchemy==2.0.36
 psycopg2-binary==2.9.10
