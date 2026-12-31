@@ -1,0 +1,93 @@
+# Publishes the image to Docker Hub on every push to main:
+#   liftbridgelabs/creditengine:latest and :<commit>
+# Only after the security scans pass and the built image has really started: the page,
+# the worker, every scheduled job and the scheduler (tools/start-check.sh).
+# A pull request builds and checks the image the same way, and publishes nothing.
+name: Publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# The image goes to Docker Hub with its own login, so GitHub's only needs to read the code.
+permissions:
+  contents: read
+
+# A new commit on a pull request replaces the check still running for the old one. Pushes to
+# main never cancel or wait for each other: only the newest commit may become latest (below).
+concurrency:
+  group: publish-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: liftbridgelabs/creditengine
+
+jobs:
+  # On a pull request these scans already run in security.yml.
+  scan:
+    if: github.event_name != 'pull_request'
+    # Pinned to a commit (Dependabot keeps it current). The published image isn't scanned here:
+    # a problem in the old one must not block the build that fixes it. On a push, the image's own
+    # system packages are scanned only when a Dockerfile changed, as in every Liftbridge repo;
+    # security.yml scans the published image every Monday, which covers the pushes in between.
+    uses: LiftbridgeLabs/.github/.github/workflows/security-scan.yml@4e717030c482dbb1fa7b67f14c40160a39af7a9e # main, 2026-12-22
+    with:
+      npm-dirs: "frontend"
+      pip-requirements: "backend/requirements.txt"
+      dockerfiles: "Dockerfile backend/Dockerfile frontend/Dockerfile"
+    secrets:
+      DISCORD_WEBHOOK: ${{ secrets.ALERTS_DISCORD_WEBHOOK }}
+
+  image:
+    needs: scan
+    # Skipped scans (a pull request) are fine; failed ones are not.
+    if: ${{ !cancelled() && (needs.scan.result == 'success' || github.event_name == 'pull_request') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          version="${GITHUB_SHA::7}"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          docker build --pull --build-arg APP_VERSION="$version" -t "$IMAGE:$version" .
+      - name: Start it and run the background jobs
+        run: tools/start-check.sh "$IMAGE:$VERSION" "$VERSION"
+      # The very image that was checked, not a new build.
+      - name: Publish
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          [ -n "$DOCKERHUB_TOKEN" ] || { echo "::error::The DOCKERHUB_TOKEN secret isn't set"; exit 1; }
+          echo "$DOCKERHUB_TOKEN" | docker login -u liftbridgelabs --password-stdin
+          docker push "$IMAGE:$VERSION"
+          # Retrying an old run must not put an older image back as latest.
+          newest="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)"
+          if [ "$newest" = "$GITHUB_SHA" ]; then
+            docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
+            docker push "$IMAGE:latest"
+          else
+            echo "::notice::main has moved on to ${newest::7}, so latest was left alone"
+          fi
+          docker logout
+
+  # A failed scan sends its own alert.
+  alert:
+    needs: image
+    if: ${{ !cancelled() && needs.image.result == 'failure' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Tell Discord
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.ALERTS_DISCORD_WEBHOOK }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -n "$DISCORD_WEBHOOK" ] || { echo "::warning::ALERTS_DISCORD_WEBHOOK isn't set"; exit 0; }
+          body=$(python3 -c 'import json, os; print(json.dumps({"content": "credit-engine: the new image was not published. " + os.environ["RUN_URL"]}))')
+          curl --fail -sS -H "Content-Type: application/json" -d "$body" "$DISCORD_WEBHOOK"
