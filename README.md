@@ -105,8 +105,7 @@ outside Sonarr/Radarr, as a safety net.
 
 A push to `main` builds the image and publishes it to Docker Hub as
 `liftbridgelabs/creditengine:latest`, plus a tag with the commit it was built from
-(`.github/workflows/publish.yml`). When several pushes come close together, only the newest may be
-published. It is only published if the security scans pass and the built
+(`.github/workflows/publish.yml`). `latest` always stays on the newest commit. It is only published if the security scans pass and the built
 image really starts: the page, the background worker, every scheduled job and the scheduler. A pull
 request gets the same check without publishing.
 

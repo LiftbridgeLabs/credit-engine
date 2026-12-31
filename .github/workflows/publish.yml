@@ -15,10 +15,11 @@ on:
 permissions:
   contents: read
 
-# One at a time. When several pushes are waiting, GitHub keeps only the newest.
+# A new commit on a pull request replaces the check still running for the old one. Pushes to
+# main never cancel or wait for each other: only the newest commit may become latest (below).
 concurrency:
-  group: publish-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: publish-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 env:
   IMAGE: liftbridgelabs/creditengine
@@ -28,7 +29,9 @@ jobs:
   scan:
     if: github.event_name != 'pull_request'
     # Pinned to a commit (Dependabot keeps it current). The published image isn't scanned here:
-    # a problem in the old one must not block the build that fixes it.
+    # a problem in the old one must not block the build that fixes it. On a push, the image's own
+    # system packages are scanned only when a Dockerfile changed, as in every Liftbridge repo;
+    # security.yml scans the published image every Monday, which covers the pushes in between.
     uses: LiftbridgeLabs/.github/.github/workflows/security-scan.yml@4e717030c482dbb1fa7b67f14c40160a39af7a9e # main, 2026-12-22
     with:
       npm-dirs: "frontend"
