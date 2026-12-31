@@ -100,3 +100,18 @@ outside Sonarr/Radarr, as a safety net.
   rules/batches can target.
 - No UI yet for changing the webhook lookahead count (`scrobble_lookahead_episodes`, default 5) —
   it's a per-server database field, adjustable via the API for now.
+
+## Publishing the image
+
+Every push to `main` builds the image and publishes it to Docker Hub as
+`liftbridgelabs/creditengine:latest`, plus a tag with the commit it was built from
+(`.github/workflows/publish.yml`). It is only published if the security scans pass and the built
+image really starts: the page, the background worker, every scheduled job and the scheduler. A pull
+request gets the same check without publishing.
+
+To run that check on an image you built yourself:
+
+```bash
+docker build --build-arg APP_VERSION=test -t creditengine:test .
+tools/start-check.sh creditengine:test test
+```

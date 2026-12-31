@@ -3,8 +3,7 @@
 name: Security
 
 on:
-  push:
-    branches: [main]
+  # A push to main is scanned by publish.yml, before it publishes.
   pull_request:
   schedule:
     # Mondays, so new advisories against unchanged dependencies are seen.
