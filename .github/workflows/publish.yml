@@ -15,7 +15,7 @@ on:
 permissions:
   contents: read
 
-# One at a time and in order, so an older build can't replace a newer one.
+# One at a time. When several pushes are waiting, GitHub keeps only the newest.
 concurrency:
   group: publish-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -33,7 +33,7 @@ jobs:
     with:
       npm-dirs: "frontend"
       pip-requirements: "backend/requirements.txt"
-      dockerfiles: "Dockerfile"
+      dockerfiles: "Dockerfile backend/Dockerfile frontend/Dockerfile"
     secrets:
       DISCORD_WEBHOOK: ${{ secrets.ALERTS_DISCORD_WEBHOOK }}
 
@@ -63,8 +63,14 @@ jobs:
           [ -n "$DOCKERHUB_TOKEN" ] || { echo "::error::The DOCKERHUB_TOKEN secret isn't set"; exit 1; }
           echo "$DOCKERHUB_TOKEN" | docker login -u liftbridgelabs --password-stdin
           docker push "$IMAGE:$VERSION"
-          docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
-          docker push "$IMAGE:latest"
+          # Retrying an old run must not put an older image back as latest.
+          newest="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)"
+          if [ "$newest" = "$GITHUB_SHA" ]; then
+            docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
+            docker push "$IMAGE:latest"
+          else
+            echo "::notice::main has moved on to ${newest::7}, so latest was left alone"
+          fi
           docker logout
 
   # A failed scan sends its own alert.
